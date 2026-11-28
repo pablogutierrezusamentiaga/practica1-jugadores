@@ -104,9 +104,10 @@ export default function FormularioPage() {
     );
   }
 
-  const propiedadesCampo = (campo) => ({
+  // Enlaza el control con su mensaje: el error si lo hay y, si no, el texto de ayuda
+  const propiedadesCampo = (campo, conAyuda = false) => ({
     "aria-invalid": errores[campo] ? "true" : undefined,
-    "aria-describedby": errores[campo] ? `${campo}-error` : undefined,
+    "aria-describedby": errores[campo] ? `${campo}-error` : conAyuda ? `${campo}-ayuda` : undefined,
   });
 
   return (
@@ -126,7 +127,7 @@ export default function FormularioPage() {
             value={valores.nombre}
             onChange={(e) => cambiar("nombre", e.target.value)}
             autoComplete="off"
-            {...propiedadesCampo("nombre")}
+            {...propiedadesCampo("nombre", true)}
           />
         </Campo>
 
@@ -152,7 +153,7 @@ export default function FormularioPage() {
             inputMode="numeric"
             value={valores.goles}
             onChange={(e) => cambiar("goles", e.target.value)}
-            {...propiedadesCampo("goles")}
+            {...propiedadesCampo("goles", true)}
           />
         </Campo>
 

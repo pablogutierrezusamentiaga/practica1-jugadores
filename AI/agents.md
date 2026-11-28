@@ -1,6 +1,8 @@
 # Tester agent: configuración, contrato y comprobaciones
 
-Este archivo recoge el único *tester agent* de la Práctica 1: el prompt con el que se configuró, el contrato que recibió y las comprobaciones HTTP de caja negra que generó. La revisión crítica de su salida está en [`review-log.md`](review-log.md).
+Este archivo recoge los agentes del proyecto. La **Parte 1** (secciones 1 a 3) es el *tester agent* de la Práctica 1: el prompt con el que se configuró, el contrato que recibió y las comprobaciones HTTP de caja negra que generó. La **Parte 2** ([saltar a la Práctica 2](#parte-2-práctica-2--tester-agent-y-agente-uxui)) continúa el trabajo con el *tester agent* de la API con PostgreSQL y autenticación y con el agente UX/UI del cliente React. La revisión crítica de todo está en [`review-log.md`](review-log.md).
+
+> La Parte 1 describe la API de la Práctica 1 (datos en memoria, sin usuarios, `limit` y `offset`). Sus 130 comprobaciones ya **no** valen tal cual para la API actual; se conservan como registro de P1 y están en el commit `72f1f6a` / etiqueta `p1-entrega`.
 
 ## 1. Prompt o configuración del agente
 
@@ -1179,3 +1181,202 @@ curl -i -X DELETE 'http://localhost:3000/jugadores'
 - Resultado esperado: 404 o 405, y la colección no debe vaciarse.
 - **SUPUESTO**: Se verifica después con GET /jugadores.
 
+
+
+---
+
+# Parte 2: Práctica 2 — Tester agent y agente UX/UI
+
+La Práctica 2 añade PostgreSQL, usuarios con JWT, permisos por propietario y un cliente React. Se mantienen los dos agentes pedidos: el *tester agent* (ahora con autenticación y roles) y un agente UX/UI para el cliente.
+
+**Cómo se usó cada agente, dicho con claridad:** los dos agentes los ejecutó el mismo asistente (Claude) que escribió el backend y el cliente, en la misma sesión de trabajo, cambiando de rol. Por eso **no son independientes del código**: el tester conocía la implementación. Los prompts de abajo son los que definen cada rol; la consecuencia y cómo repetir la verificación con un agente de verdad independiente están en [`review-log.md`](review-log.md) y en la sección 6 de este archivo.
+
+## 4. Tester agent (P2)
+
+### 4.1. Prompt o configuración del agente
+
+```text
+Eres un agente tester de caja negra. Tu trabajo es comprobar una API REST en ejecución solo por HTTP. No leas ni uses su código: solo conoces el contrato que sigue. La API corre en http://localhost:3000 con la base recién sembrada (npm run db:seed) y estas credenciales de demostración:
+  usuario  usuario@racing.test / Racing2026!   (rol user)
+  admin    admin@racing.test   / Admin2026!    (rol admin)
+
+REGLAS
+- Solo compruebas lo que dice el contrato. Lo que el contrato no define, márcalo como SUPUESTO y explica qué supones; no lo presentes como hecho.
+- Cada comprobación indica: método y ruta, quién la hace (anónimo, usuario propietario, usuario ajeno, admin), cuerpo, y el resultado esperado (código de estado, cabeceras relevantes y forma del cuerpo). De los mensajes de error comprueba solo la estructura, no el texto.
+- Casos correctos y de error: registro y login, token ausente, mal firmado, manipulado y caducado, permisos por rol, 404 frente a 403 frente a 400, validación de cada campo con sus límites, parámetros de consulta (válidos, inválidos y desconocidos), paginación con total sobre el conjunto filtrado, y coherencia entre listado, total y /stats.
+- Las comprobaciones no dependen del orden salvo que lo indiques; si crean datos, los borran al terminar.
+- Devuelve un script ejecutable que imprima OK o FALLO por comprobación y termine con código distinto de 0 si algo falla.
+
+FORMATO DE SALIDA
+Un script de Node (fetch) que cumpla lo anterior, más la lista de SUPUESTOS.
+```
+
+### 4.2. Contrato recibido
+
+```text
+CONTRATO (P2)
+
+Recurso: jugadores. Campos: id (entero del servidor, se ignora si lo envía el cliente), nombre (texto obligatorio, 1 a 60), goles (entero 0 a 100, por defecto 0), titular (booleano, por defecto false), posicion (obligatoria: portero, defensa, centrocampista, delantero), propietarioId (solo lectura; lo fija el servidor con el usuario autenticado). Los campos desconocidos del cuerpo no se guardan.
+
+Auth:
+- POST /auth/register {email, password}: 201 {id, email}; 409 si el correo ya existe; 400 si es inválido (contraseña de 8 a 72 caracteres). Siempre rol user. El hash es bcrypt con coste >= 10.
+- POST /auth/login {email, password}: 200 {token, user}; 401 en cualquier otro caso.
+- Autenticación: Authorization: Bearer <JWT>. Token ausente, mal firmado, manipulado o caducado: 401.
+
+Jugadores:
+- Lecturas públicas (sin token): GET /jugadores, GET /jugadores/stats, GET /jugadores/:id.
+- Escrituras (POST, PUT, PATCH, DELETE) requieren token: 401 sin identidad.
+- PUT, PATCH y DELETE: solo el propietario o un admin; 403 si no. 404 si el jugador no existe. Orden: 401, 404, 403, 400.
+- POST /jugadores: 201 con el jugador y Location; el propietario es el usuario autenticado.
+- PUT /jugadores/:id: sustitución completa (validación completa). PATCH: parcial; exige al menos un campo. 200 con el jugador. DELETE: 204 sin cuerpo.
+- GET /jugadores: 200 { page, limit, total, items }. Parámetros opcionales y combinables: search, titular (true|false), posicion, propietario (entero >= 1), sort (nombre|goles), order (asc|desc), page (>= 1), limit (1 a 100). total es el del conjunto filtrado, antes de paginar. 400 ante parámetros desconocidos o inválidos.
+- GET /jugadores/stats: total, titulares, mediaGoles, porPosicion; mismo alcance que el listado.
+- Errores de validación: 400 { errors: [ { field, message } ] } con todas las incidencias. Otros errores: { error }.
+- Ruta inexistente: 404 JSON. Id que no sea entero positivo: 404. Error inesperado: 500 JSON sin trazas.
+
+Estado inicial (seed): 2 usuarios (usuario id 2, admin id 1), 26 jugadores, 13 de cada uno.
+```
+
+### 4.3. Configuración de la ejecución
+
+| Elemento | Valor |
+|---|---|
+| Base de datos | PostgreSQL local (`racing`), migraciones aplicadas y `npm run db:seed` justo antes de cada ejecución |
+| API | `npm start` en `http://localhost:3000` (`BASE` para cambiarla) |
+| Variables | `DATABASE_URL` y `JWT_SECRET` en `.env`. La batería lee `JWT_SECRET` **solo** para fabricar tokens falsos o caducados y comprobar que se rechazan |
+| Comando | `npm run check:api` (equivale a `node AI/checks/api-checks.js`) |
+| Salida | `OK: <n>   FALLOS: <n>` y una línea por fallo; código de salida 1 si hay fallos |
+
+### 4.4. Comprobaciones generadas
+
+El script [`AI/checks/api-checks.js`](checks/api-checks.js) contiene **144 comprobaciones** (aserciones) en estos bloques:
+
+| Bloque | Qué cubre |
+|---|---|
+| Auth | Registro: 201 (el correo se guarda sin espacios y en minúsculas), respuesta con solo `id` y `email`, 409 duplicado (también con mayúsculas), 400 por correo o contraseña inválidos (contraseña corta y de 73 caracteres, cuerpo vacío con una incidencia por campo), rol siempre `user` aunque el cuerpo diga `admin`. Login: 200 con token (también con el correo en mayúsculas y con espacios), 401 con contraseña incorrecta, correo inexistente y cuerpo mal formado. Contenido del token (`sub`, `email`, `role`, `exp`). |
+| Lecturas públicas | Listado, detalle y stats sin token → 200. |
+| Escrituras sin identidad | POST, PUT, PATCH y DELETE sin token → 401; en POST además token basura, caducado, firmado con otro secreto, con `alg: none` y cabecera sin el esquema `Bearer` → 401, y la respuesta lleva `WWW-Authenticate: Bearer`. |
+| Crear | 201, `Location`, el propietario es el usuario autenticado aunque el cuerpo traiga otro `propietarioId` o un `id`, campos desconocidos descartados, valores por defecto. |
+| Permisos 404 / 403 / 400 | Orden de comprobaciones: id inexistente con cuerpo inválido → 404; jugador ajeno con cuerpo inválido → 403; propio con cuerpo inválido → 400. Un usuario no modifica ni borra jugadores ajenos y el jugador sigue igual. |
+| PUT / PATCH del propietario | Sustitución completa (los omitidos vuelven al valor por defecto), parcial, `PATCH {}` → 400, el propietario no cambia. |
+| Admin | Edita y borra jugadores ajenos; el propietario original se conserva. |
+| Validación (límites) | `nombre` (0, 1, 60, 61 caracteres, solo espacios), `goles` (-1, 0, 100, 101, decimal, texto), `titular` (texto, número), `posicion` (mayúsculas, valor desconocido), todas las incidencias a la vez. |
+| Listado | `{ page, limit, total, items }`; `page` y `limit` (límites 0, 1, 100, 101); página fuera de rango; `total` sobre el conjunto filtrado; `search` (mayúsculas, `%` y `_` literales); filtros combinados; `propietario`; orden por `nombre` y `goles` con desempate estable; parámetros desconocidos (incluido `offset`) y repetidos → 400; intento de inyección en `sort` → 400. |
+| Stats | Coherencia con el listado (total, titulares, media redondeada), las cuatro claves de `porPosicion` que suman el total. |
+| Otros | Ruta inexistente → 404 JSON; `/health`. |
+
+### 4.5. Supuestos que el contrato deja abiertos
+
+| Supuesto | Cómo se trató |
+|---|---|
+| Un `PUT` sobre un jugador ajeno con cuerpo válido es `403` | Verificado; coherente con «solo el propietario o un admin» |
+| El login responde `401` también ante un cuerpo mal formado | Decisión de diseño documentada en el README; el contrato dice «401 en caso contrario» |
+| `email` se normaliza (espacios y minúsculas) | Decisión documentada; probado registrando con mayúsculas |
+| `total` y `/stats` usan todo el conjunto (lecturas públicas) | Decisión documentada («Visibilidad de las lecturas» del README) |
+| Los parámetros de consulta repetidos o con nombre en mayúsculas son `400` | Heredado de P1 |
+
+## 5. Agente UX/UI (P2)
+
+### 5.1. Prompt o configuración del agente
+
+```text
+Eres un agente de UX/UI y accesibilidad para un cliente React 19 (Vite, react-router-dom 7, CSS plano, sin librerías de componentes). No tienes que decidir el contrato de la API: solo lo consumes. Te paso el contrato HTTP y la lista de vistas (listado, detalle, formulario, login, 404).
+
+TAREA
+Propón el JSX de las vistas indicadas y revisa cómo se integra con el resto del cliente.
+
+REQUISITOS
+- HTML semántico: un h1 por vista, nav, main, table con caption y th con scope, form con label asociado a cada control, botones con type.
+- Estados siempre presentes: cargando, error (con reintentar), vacío (distinguiendo «no hay datos» de «ningún resultado con los filtros») y éxito.
+- Errores del servidor junto a su campo, enlazados con aria-describedby y aria-invalid; mensajes que se anuncian (role="alert" o role="status").
+- Listas con key estable (el id del recurso), nunca el índice.
+- Foco visible y orden de tabulación coherente; botones de acción con nombre accesible que identifique el jugador.
+- No pongas aria-* que no tengan efecto real; no dupliques lo que ya expone el HTML.
+- Solo muestra acciones de edición a quien puede ejecutarlas; la API sigue siendo quien autoriza.
+
+FORMATO
+JSX por vista, y una lista de riesgos de integración que revisar.
+```
+
+### 5.2. Propuesta de JSX revisada: vista de formulario
+
+La vista con más requisitos es el formulario. Esta es la propuesta del agente en su forma final, ya integrada (`client/src/pages/FormularioPage.jsx`, bloque del formulario); se muestran dos de los cuatro campos y las acciones:
+
+```jsx
+<form className="formulario" onSubmit={enviar} noValidate>
+  <Campo id="nombre" etiqueta="Nombre" error={errores.nombre} ayuda="Entre 1 y 60 caracteres.">
+    <input
+      id="nombre"
+      type="text"
+      value={valores.nombre}
+      onChange={(e) => cambiar("nombre", e.target.value)}
+      autoComplete="off"
+      {...propiedadesCampo("nombre", true)}
+    />
+  </Campo>
+
+  <Campo id="posicion" etiqueta="Posición" error={errores.posicion}>
+    <select
+      id="posicion"
+      value={valores.posicion}
+      onChange={(e) => cambiar("posicion", e.target.value)}
+      {...propiedadesCampo("posicion")}
+    >
+      <option value="">Selecciona una posición</option>
+      <option value="portero">Portero</option>
+      {/* defensa, centrocampista, delantero */}
+    </select>
+  </Campo>
+
+  {/* goles (number) y titular (checkbox con label.casilla) siguen el mismo patrón */}
+
+  <div className="formulario__acciones">
+    <button type="submit" className="boton" disabled={enviando}>
+      {enviando ? "Guardando…" : editando ? "Guardar cambios" : "Crear jugador"}
+    </button>
+    <Link to={volver} className="boton boton--secundario">Cancelar</Link>
+  </div>
+</form>
+```
+
+con este helper, que enlaza cada control con su mensaje:
+
+```jsx
+// error si lo hay y, si no, el texto de ayuda
+const propiedadesCampo = (campo, conAyuda = false) => ({
+  "aria-invalid": errores[campo] ? "true" : undefined,
+  "aria-describedby": errores[campo] ? `${campo}-error` : conAyuda ? `${campo}-ayuda` : undefined,
+});
+```
+
+El agente propuso además la estructura del listado (`<table>` con `<caption>`, `<th scope="col">`, `<tr key={j.id}>`, acciones con `aria-label` que incluye el nombre del jugador) y del detalle; están integradas en `client/src/components/TablaJugadores.jsx` y `client/src/pages/DetallePage.jsx`.
+
+### 5.3. Revisión de la integración
+
+Qué se comprobó (a mano y con [`AI/checks/ui-checks.js`](checks/ui-checks.js), 52 comprobaciones en un navegador real):
+
+| Punto | Resultado |
+|---|---|
+| Semántica | Un `h1` por vista, `<nav>` de paginación, `<caption>` de la tabla, etiquetas asociadas |
+| Estados | Carga, error con «Reintentar», vacío (con y sin filtros) y éxito verificados; la API caída muestra un mensaje de conexión |
+| Claves de lista | `key={j.id}` en filas y opciones; cambiar de página o de filtro no reutiliza filas incorrectas |
+| Errores por campo | Un POST inválido pinta cada incidencia junto a su campo, con `aria-invalid` y `aria-describedby` |
+| Permisos en la interfaz | Un jugador ajeno no muestra botones de editar ni eliminar; si se fuerza `/jugadores/:id/editar`, avisa; y si se fuerza la petición, la API responde 403 |
+| Foco y responsive | Foco visible con `:focus-visible`; a 375 px no hay desplazamiento horizontal |
+
+Defectos que había en la propuesta y se corrigieron (detalle en `review-log.md`): `aria-current="page"` mal usado en el contador de la paginación, texto de ayuda de los campos sin enlazar con `aria-describedby`, celda de acciones de la tabla mal alineada, etiqueta «No» desalineada y un mensaje engañoso cuando la API está caída.
+
+## 6. Cómo repetir la verificación
+
+```bash
+# API con la base recién sembrada
+npm run db:seed && npm start            # terminal 1
+npm run check:api                       # terminal 2 -> OK: 144   FALLOS: 0
+
+# Interfaz (opcional): cliente en marcha y Playwright instalado aparte
+npm run client:dev                      # terminal 3
+npm install --no-save playwright && npx playwright install chromium
+node AI/checks/ui-checks.js             # -> OK: 52   FALLOS: 0 (apaga la API al final)
+```
+
+**Para una verificación independiente**, abrir una conversación nueva con otro agente, darle solo el prompt de 4.1 y el contrato de 4.2 (sin el código) y comparar su script con `api-checks.js`; las diferencias son los puntos en los que el contrato es ambiguo o la batería actual está sesgada por conocer la implementación.

@@ -1,4 +1,8 @@
-# Review log: tester agent
+# Review log
+
+Este registro continúa el de la Práctica 1. La **Parte 1** (resto de este bloque, hasta «Cómo reproducir la verificación») es el *tester agent* de P1; la **Parte 2** ([saltar](#parte-2-práctica-2)) recoge el *tester agent* y el agente UX/UI de P2.
+
+# Parte 1: Práctica 1 — tester agent
 
 Registro de la revisión crítica del único *tester agent* de la Práctica 1. Para cada aportación relevante del agente se indica qué se solicitó, qué devolvió, qué se corrigió o rechazó y el motivo. El prompt, el contrato y las 130 comprobaciones están en [`agents.md`](agents.md).
 
@@ -87,3 +91,91 @@ Registro de la revisión crítica del único *tester agent* de la Práctica 1. P
 2. Ejecutar los comandos de [`agents.md`](agents.md) en orden, del 1 al 130.
 3. Comparar cada respuesta con el resultado esperado indicado.
 4. Para repetirla, parar la API, volver a arrancarla y empezar de nuevo.
+
+
+---
+
+# Parte 2: Práctica 2
+
+Los prompts, el contrato, la configuración y las comprobaciones están en [`agents.md`](agents.md) (Parte 2, secciones 4 a 6).
+
+## Resumen
+
+- **Agentes:** un *tester agent* (API con PostgreSQL, JWT y permisos) y un agente UX/UI (cliente React).
+- **Cómo se usaron realmente:** los dos roles los hizo el mismo asistente (Claude) que escribió el backend y el cliente, en la misma sesión. El *tester* **no fue de caja negra en sentido estricto**: conocía el código. Las comprobaciones se escribieron a partir del contrato, pero con ese sesgo (ver entrada 6).
+- **Pedido y resultado:**
+  - `AI/checks/api-checks.js`: **144 comprobaciones HTTP**, todas correctas sobre la base recién sembrada (`npm run check:api`).
+  - `AI/checks/ui-checks.js`: **52 comprobaciones de interfaz** con Playwright en un navegador real, todas correctas.
+- **Revisión:** además de ejecutar las baterías en el entorno de desarrollo, el alumno repitió en su Mac la preparación (migraciones, seed) y el login y el listado paginado con `curl`, y arrancó el cliente.
+- **Cambios en el código a raíz de la revisión:** cinco, todos en el cliente (entradas 3 a 5). En la API, ninguno.
+- **Defecto introducido por el agente y detectado:** uno, el mensaje engañoso con la API caída (entrada 3).
+
+## Entrada 1. Contrato y baterías de la API
+
+- **Pedido:** una batería de comprobaciones HTTP a partir del contrato de P2 (auth, permisos por rol, validación, listado con `page`/`limit`/`total`, `/stats`), con SUPUESTO donde el contrato no defina.
+- **Devuelto:** el script `api-checks.js` (144 comprobaciones) y cinco supuestos (`agents.md`, 4.5).
+- **Comprobado:** ejecución completa con la API recién arrancada sobre un `db:seed` limpio, y a mano el login y el listado paginado con `curl` en el Mac del alumno.
+- **Aceptado:** todo lo que el contrato define. Los cinco supuestos se aceptaron y se documentaron en el README (lecturas públicas, login siempre `401`, correo normalizado, parámetros inválidos → `400`).
+- **Corregido o rechazado:** nada en la API.
+
+## Entrada 2. Decisiones que el agente planteó y que tuve que cerrar
+
+- **Pedido:** lo que el enunciado deja a criterio del equipo.
+- **Decisiones:**
+
+| Tema | Decisión | Motivo |
+|---|---|---|
+| ¿Lecturas públicas o autenticadas? | Públicas | Es información que cualquiera puede consultar; protege las escrituras. Así listado, total y `/stats` comparten alcance |
+| Orden de errores | `401`, `404`, `403`, `400` | Mantiene el «primero 404, luego 400» de P1 y no revela datos antes de autenticar |
+| Login ante un cuerpo mal formado | `401` | El enunciado dice «401 en caso contrario»; un mensaje único no revela qué correos existen |
+| `offset` de P1 | `400` (parámetro desconocido) | Misma política que en P1; el contrato cambió a `page` |
+| Ordenación por nombre | La marca la *collation* de PostgreSQL | En P1 era `localeCompare("es")`; documentado en `db/migration-notes.md` |
+
+- **Rechazado:** mantener `X-Total-Count` y `offset` «por compatibilidad». Se quitaron porque el total ya va en el cuerpo y mantener dos formas de paginar complica el contrato.
+
+## Entrada 3. Defecto introducido por el agente: mensaje engañoso con la API caída
+
+- **Qué ocurrió:** la primera versión del cliente (`src/api.js`) trataba cualquier respuesta `5xx` como un error del servidor y mostraba «Error del servidor». Cuando la API no está arrancada, el proxy de Vite devuelve un `5xx` **sin cuerpo JSON**, y el usuario veía un error del servidor cuando en realidad la API estaba apagada.
+- **Cómo se detectó:** el check de la interfaz «API caída» de `ui-checks.js` (apaga la API y comprueba el texto de la pantalla).
+- **Corrección:** un `5xx` sin JSON se interpreta como falta de conexión y muestra «No se pudo conectar con el servidor. Comprueba que la API está arrancada.» El check lo vigila.
+- **Commit:** [`d0a71a4`](https://github.com/pablogutierrezusamentiaga/practica1-jugadores/commit/d0a71a4ab3e3f4fab4e9144fa416f1e791b79f0b) contiene la corrección en `client/src/api.js`. El defecto se detectó y corrigió antes de subir nada, así que ningún commit publicado contiene la versión defectuosa. La comprobación que lo vigila (`AI/checks/ui-checks.js`) se añadió en el commit siguiente.
+
+## Entrada 4. Propuestas del agente UX/UI corregidas tras revisar la integración
+
+| Propuesta del agente | Problema al integrarla | Decisión |
+|---|---|---|
+| `aria-current="page"` en el texto «Página 2 de 5» de la paginación | `aria-current` indica el enlace activo de un conjunto de enlaces; aquí no hay enlaces, y un lector de pantalla lo anunciaría como un elemento actual sin sentido | **Eliminado** |
+| Texto de ayuda («Entre 1 y 60 caracteres») solo visible | No estaba enlazado al control: un lector de pantalla no lo leía | **Corregido** con `aria-describedby` (error si lo hay, y si no, la ayuda) |
+| Celda de acciones de la tabla con dos botones en la misma `td` | Se apilaban mal y se salían de la fila a anchos pequeños | **Corregido**: contenedor `div.acciones` |
+| Chip «No» de titular | Desalineado verticalmente respecto a «Sí» | **Corregido** en `styles.css` |
+| Claves de lista, estados cargando/error/vacío/éxito, `aria-invalid` y mensajes por campo | Sin problemas | **Aceptado** |
+
+- **Comprobado:** `ui-checks.js` (52), que incluye la vista a 375 px sin desplazamiento horizontal.
+
+## Entrada 5. Fallos de la propia batería de interfaz (no del producto)
+
+- **Qué pasó:** varias comprobaciones fallaron al principio por errores del script, no de la aplicación: una expresión regular que daba falso positivo con «at » en un mensaje JSON, `page.check()` sobre una casilla controlada por React (se usa `click`), una carrera tras el login (se espera a que aparezca el nombre de usuario) y una prueba que creaba un jugador en la página 2 y no lo encontraba.
+- **Decisión:** se corrigió el script en cada caso y no se tocó el producto. Se anota porque un resultado en verde del agente no prueba nada si la batería falla por errores propios.
+
+## Entrada 6. Qué no demuestra esta verificación
+
+- **Sesgo:** el agente *tester* y el autor del código son el mismo asistente. Una batería escrita por quien conoce la implementación tiende a comprobar lo que el código ya hace. Los 144 resultados correctos prueban que **el código cumple el contrato tal como yo lo entendí**, no que no haya otra lectura posible.
+- **Limitaciones aceptadas:**
+  - No se puede forzar un `500` desde fuera; el manejador de errores central no está probado por HTTP.
+  - La batería de interfaz comprueba comportamiento y accesibilidad básica (roles, etiquetas, foco), pero no sustituye una auditoría con lector de pantalla.
+  - Las baterías necesitan la base recién sembrada; no son independientes del estado.
+- **Cómo cubrirlo:** repetir la verificación con un agente independiente (conversación nueva, solo el prompt y el contrato de `agents.md`, sin el código), como se explica en `agents.md`, sección 6.
+
+## Reflexión: tiempo ahorrado y qué requiere revisión
+
+- **Qué ahorró:** escribir y mantener 144 + 52 comprobaciones a mano habría llevado horas. Las baterías cubrieron combinaciones que se olvidan fácilmente (orden `401`/`404`/`403`/`400`, límites de `limit` y `goles`, `%` en la búsqueda, `alg: none`) y detectaron el defecto de la entrada 3 y los de accesibilidad de la entrada 4. Repetirlas tras cada cambio cuesta segundos.
+- **Qué hay que revisar siempre en lo que genera un agente:**
+  - Que cada resultado esperado salga del **contrato** y no de lo que hace el código.
+  - Los **supuestos** (se decidieron explícitamente en las entradas 1 y 2).
+  - Los atributos de accesibilidad: un `aria-*` que parece correcto puede no tener efecto (`aria-current`).
+  - Que un fallo no sea del propio script (entrada 5).
+- **Cambios que necesitaron revisión humana:** las decisiones de contrato de la entrada 2 y las correcciones de la entrada 4.
+
+## Cómo reproducir la verificación de P2
+
+Ver [`agents.md`](agents.md), sección 6: `npm run db:seed && npm start`, luego `npm run check:api` (espera `OK: 144   FALLOS: 0`) y, opcionalmente, `node AI/checks/ui-checks.js` con el cliente en marcha (espera `OK: 52   FALLOS: 0`).

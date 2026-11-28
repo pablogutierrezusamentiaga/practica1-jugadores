@@ -19,7 +19,7 @@ export default function Paginacion({ page, limit, total, onCambiarPagina }) {
         >
           Anterior
         </button>
-        <span aria-current="page">
+        <span>
           Página {page} de {totalPaginas}
         </span>
         <button

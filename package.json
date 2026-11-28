@@ -5,7 +5,7 @@
   "description": "Práctica 2 — Full-Stack Application (jugadores del Racing)",
   "main": "src/server.js",
   "engines": {
-    "node": ">=18"
+    "node": ">=20.19"
   },
   "scripts": {
     "start": "node src/server.js",
@@ -15,7 +15,8 @@
     "db:setup": "node db/migrate.js && node db/seed.js",
     "client:install": "npm --prefix client install",
     "client:dev": "npm --prefix client run dev",
-    "client:build": "npm --prefix client run build"
+    "client:build": "npm --prefix client run build",
+    "check:api": "node AI/checks/api-checks.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
