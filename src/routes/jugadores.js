@@ -1,22 +1,32 @@
 const express = require("express");
+const { createJugadoresController } = require("../controllers/jugadoresController");
+const { crearAutenticar, crearCargarJugador } = require("../middleware/auth");
+const { validarCuerpo, validarConsulta } = require("../middleware/validate");
 const {
-  listarJugadores,
-  estadisticas,
-  obtenerJugador,
-  crearJugador,
-  reemplazarJugador,
-  actualizarJugador,
-  eliminarJugador,
-} = require("../controllers/jugadoresController");
+  crearJugadorSchema,
+  actualizarJugadorSchema,
+  consultaJugadoresSchema,
+} = require("../schemas/jugadorSchemas");
 
-const router = express.Router();
+// Las lecturas son públicas. Todas las escrituras exigen un JWT válido.
+// Orden de comprobaciones en PUT, PATCH y DELETE:
+//   401 (sin token) -> 404 (no existe) -> 403 (no es tuyo) -> 400 (cuerpo inválido)
+function createJugadoresRouter({ jugadoresModel, jwtSecret }) {
+  const router = express.Router();
+  const controlador = createJugadoresController({ jugadoresModel });
+  const autenticar = crearAutenticar({ jwtSecret });
+  const cargarJugador = crearCargarJugador({ jugadoresModel });
 
-router.get("/", listarJugadores);
-router.get("/stats", estadisticas); // antes de /:id, o "stats" se leería como un id
-router.post("/", crearJugador);
-router.get("/:id", obtenerJugador);
-router.put("/:id", reemplazarJugador);
-router.patch("/:id", actualizarJugador);
-router.delete("/:id", eliminarJugador);
+  router.get("/", validarConsulta(consultaJugadoresSchema), controlador.listar);
+  router.get("/stats", controlador.estadisticas); // antes de /:id, o "stats" se leería como un id
+  router.get("/:id", controlador.obtener);
 
-module.exports = router;
+  router.post("/", autenticar, validarCuerpo(crearJugadorSchema), controlador.crear);
+  router.put("/:id", autenticar, cargarJugador, validarCuerpo(crearJugadorSchema), controlador.reemplazar);
+  router.patch("/:id", autenticar, cargarJugador, validarCuerpo(actualizarJugadorSchema), controlador.actualizar);
+  router.delete("/:id", autenticar, cargarJugador, controlador.eliminar);
+
+  return router;
+}
+
+module.exports = { createJugadoresRouter };
